@@ -423,12 +423,16 @@ def save_credentials(credentials):
         xbmcvfs.mkdirs(ADDON_DATA)
     try:
         path = os.path.join(ADDON_DATA, "data.json")
-        with open(path, "wb") as outfile:
+        # Created owner-only, and an existing file is restricted before the
+        # new token is written into it.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0)
+        fd = os.open(path, flags, 0o600)
+        _restrict(path)
+        with os.fdopen(fd, "wb") as outfile:
             data = json.dumps(credentials, sort_keys=True, indent=4, ensure_ascii=False)
             if isinstance(data, str):
                 data = data.encode("utf-8")
             outfile.write(data)
-        _restrict(path)
     except Exception:
         LOG.exception("Failed to save credentials:")
 
