@@ -8,6 +8,7 @@ import os
 import sqlite3
 import sys
 import re
+import tempfile
 
 import xbmc
 import xbmcvfs
@@ -359,18 +360,26 @@ def _write_json(path, payload):
 
     Write a temporary file alongside, flush it to disk, then rename over the
     target. Rename is atomic within a directory, so a reader sees either the
-    previous file or the new one.
+    previous file or the new one. mkstemp gives every writer its own
+    temporary file, created readable by the owner only.
     """
     data = json.dumps(payload, sort_keys=True, indent=4, ensure_ascii=False)
     if isinstance(data, str):
         data = data.encode("utf-8")
 
-    temp = path + ".tmp"
-    with open(temp, "wb") as outfile:
-        outfile.write(data)
-        outfile.flush()
-        os.fsync(outfile.fileno())
-    os.replace(temp, path)
+    fd, temp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as outfile:
+            outfile.write(data)
+            outfile.flush()
+            os.fsync(outfile.fileno())
+        os.replace(temp, path)
+    except PermissionError as error:
+        # Windows refuses the rename while another handle has the file open.
+        LOG.warning("Keeping the previous %s: %s", path, error)
+    finally:
+        if os.path.exists(temp):
+            os.remove(temp)
 
 
 def save_sync(sync):
