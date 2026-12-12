@@ -19,6 +19,7 @@ under Settings, Services, Control.
     python3 tools/sync.py --repair <library-id>
     python3 tools/sync.py --repair-all
 """
+
 import argparse
 import base64
 import json
@@ -32,8 +33,9 @@ import _jfcli  # noqa: E402
 
 
 def kodi_rpc(args, method, params):
-    payload = json.dumps({"jsonrpc": "2.0", "id": 1,
-                          "method": method, "params": params}).encode("utf-8")
+    payload = json.dumps(
+        {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    ).encode("utf-8")
     url = "http://%s:%d/jsonrpc" % (args.kodi_host, args.kodi_port)
 
     request = urllib.request.Request(url, data=payload, method="POST")
@@ -57,7 +59,7 @@ def kodi_rpc(args, method, params):
     except urllib.error.URLError as exc:
         raise SystemExit(
             "could not reach Kodi on %s (%s). Is it running, and is "
-            "\"Allow remote control via HTTP\" on under Settings, Services, Control?"
+            '"Allow remote control via HTTP" on under Settings, Services, Control?'
             % (url, exc.reason)
         )
 
@@ -66,13 +68,18 @@ def kodi_rpc(args, method, params):
     return result.get("result")
 
 
-def run_mode(args, mode, library_id=None):
-    params = {"mode": mode}
-    if library_id:
-        params["id"] = library_id
+def notify(args, method, data):
+    """Send the add-on service the same event its Manage Libraries menu sends.
 
-    kodi_rpc(args, "Addons.ExecuteAddon",
-             {"addonid": _jfcli.ADDON_ID, "params": params})
+    The menu entries are RunPlugin calls that only turn around and raise this
+    event with NotifyAll. JSON-RPC has no RunPlugin, and Addons.ExecuteAddon
+    opens a video plugin in the Videos window, so send the event directly.
+    """
+    kodi_rpc(
+        args,
+        "JSONRPC.NotifyAll",
+        {"sender": _jfcli.ADDON_ID, "message": method, "data": [data]},
+    )
 
 
 def libraries(args, data_dir):
@@ -85,15 +92,26 @@ def libraries(args, data_dir):
         raise SystemExit("that server has no saved session; run reauth.py first")
 
     views = _jfcli.jellyfin_request(
-        server["address"], "Users/%s/Views" % user,
-        server.get("Id") or "kodi", token=token, insecure=args.insecure,
+        server["address"],
+        "Users/%s/Views" % user,
+        _jfcli.read_device_id(data_dir),
+        token=token,
+        insecure=args.insecure,
     )
-    synced = set(_jfcli.load_json(os.path.join(data_dir, "sync.json"), {}).get("Whitelist") or [])
+    synced = set(
+        _jfcli.load_json(os.path.join(data_dir, "sync.json"), {}).get("Whitelist") or []
+    )
 
     rows = []
     for view in views.get("Items") or []:
-        rows.append((view.get("Id"), view.get("Name"), view.get("CollectionType"),
-                     view.get("Id") in synced))
+        rows.append(
+            (
+                view.get("Id"),
+                view.get("Name"),
+                view.get("CollectionType"),
+                view.get("Id") in synced,
+            )
+        )
     return rows
 
 
@@ -107,20 +125,28 @@ def main():
     parser.add_argument("--kodi-port", type=int, default=8080)
     parser.add_argument("--kodi-user")
     parser.add_argument("--kodi-password")
-    parser.add_argument("--insecure", action="store_true",
-                        help="skip TLS verification, for a self signed certificate")
+    parser.add_argument(
+        "--insecure",
+        action="store_true",
+        help="skip TLS verification, for a self signed certificate",
+    )
 
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--list", action="store_true", help="list libraries and exit")
-    action.add_argument("--sync", metavar="ID", help="sync a library for the first time")
+    action.add_argument(
+        "--sync", metavar="ID", help="sync a library for the first time"
+    )
     action.add_argument("--update", metavar="ID", help="pull in what changed")
-    action.add_argument("--repair", metavar="ID",
-                        help="rewrite every item, including artwork URLs")
+    action.add_argument(
+        "--repair", metavar="ID", help="rewrite every item, including artwork URLs"
+    )
     action.add_argument("--remove", metavar="ID", help="remove a library from Kodi")
-    action.add_argument("--repair-all", action="store_true",
-                        help="repair every library Kodi has synced")
-    action.add_argument("--update-all", action="store_true",
-                        help="update every library Kodi has synced")
+    action.add_argument(
+        "--repair-all", action="store_true", help="repair every library Kodi has synced"
+    )
+    action.add_argument(
+        "--update-all", action="store_true", help="update every library Kodi has synced"
+    )
     args = parser.parse_args()
 
     data_dir = _jfcli.find_data_dir(args.data_dir)
@@ -128,25 +154,32 @@ def main():
     if args.list:
         print("%-34s %-26s %-10s %s" % ("ID", "NAME", "TYPE", "SYNCED"))
         for view_id, name, kind, is_synced in libraries(args, data_dir):
-            print("%-34s %-26s %-10s %s"
-                  % (view_id, (name or "")[:26], kind or "", "yes" if is_synced else "no"))
+            print(
+                "%-34s %-26s %-10s %s"
+                % (view_id, (name or "")[:26], kind or "", "yes" if is_synced else "no")
+            )
         return 0
 
     if args.repair_all or args.update_all:
-        mode = "repairlib" if args.repair_all else "updatelib"
         targets = [(i, n) for i, n, _, synced in libraries(args, data_dir) if synced]
         if not targets:
             raise SystemExit("Kodi has no synced libraries to work on")
         for view_id, name in targets:
-            print("%s: %s" % (mode, name))
-            run_mode(args, mode, view_id)
+            print("%s: %s" % ("repair" if args.repair_all else "update", name))
+        # One event for the lot, as the menu's repair and update entries send.
+        library_id = ",".join(view_id for view_id, _ in targets)
+        if args.repair_all:
+            notify(args, "RepairLibrary", {"Id": library_id})
+        else:
+            notify(args, "SyncLibrary", {"Id": library_id, "Update": True})
+    elif args.sync:
+        notify(args, "SyncLibrary", {"Id": args.sync})
+    elif args.update:
+        notify(args, "SyncLibrary", {"Id": args.update, "Update": True})
+    elif args.repair:
+        notify(args, "RepairLibrary", {"Id": args.repair})
     else:
-        mode, library_id = next(
-            (m, v) for m, v in (("synclib", args.sync), ("updatelib", args.update),
-                                ("repairlib", args.repair), ("removelib", args.remove))
-            if v
-        )
-        run_mode(args, mode, library_id)
+        notify(args, "RemoveLibrary", {"Id": args.remove})
 
     print("\nKodi has been asked to do the work; it runs in the background.")
     print("Watch it with: tail -f /storage/.kodi/temp/kodi.log | grep -i jellyfin")

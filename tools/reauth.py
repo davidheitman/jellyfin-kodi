@@ -17,6 +17,7 @@ exist outside Kodi.
 Stop Kodi first. The add-on rewrites the whole file, so anything written
 underneath a running Kodi is lost on its next save.
 """
+
 import argparse
 import getpass
 import os
@@ -125,7 +126,8 @@ def main():
     parser.add_argument("--poll", type=float, default=3.0)
     args = parser.parse_args()
 
-    path = os.path.join(find_data_dir(args.data_dir), "data.json")
+    data_dir = find_data_dir(args.data_dir)
+    path = os.path.join(data_dir, "data.json")
     document = load(path)
     servers = document.get("Servers") or []
 
@@ -138,7 +140,7 @@ def main():
     server = pick_server(servers, args.server_id)
     print("Authenticating against %s" % server.get("address"))
 
-    device_id = server.get("Id") or socket.gethostname()
+    device_id = _jfcli.read_device_id(data_dir)
     result = (
         quick_connect_login(server, device_id, args)
         if args.quick_connect
@@ -157,7 +159,7 @@ def main():
     save(path, document)
 
     print("Updated %s" % path)
-    print("Start Kodi. Revoke the old session from Dashboard, Devices.")
+    print("Start Kodi.")
     return 0
 
 

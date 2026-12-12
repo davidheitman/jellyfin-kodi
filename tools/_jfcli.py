@@ -4,6 +4,7 @@ Deliberately imports nothing from the add-on: everything under jellyfin_kodi
 imports xbmc, xbmcgui, xbmcaddon, xbmcvfs or xbmcplugin, which exist only
 inside Kodi's own interpreter and cannot be installed alongside it.
 """
+
 import json
 import os
 import socket
@@ -40,6 +41,22 @@ def find_data_dir(explicit=None):
     raise SystemExit(
         "could not find data.json. Pass --data-dir with the directory holding it."
     )
+
+
+def read_device_id(data_dir):
+    """The add-on's own device id, from the jellyfin_guid file it keeps beside
+    data.json, so the server sees the same device rather than a new one."""
+    try:
+        with open(os.path.join(data_dir, "jellyfin_guid"), "r") as handle:
+            device_id = handle.read()
+    except (IOError, OSError):
+        device_id = ""
+
+    if not device_id:
+        raise SystemExit(
+            "no jellyfin_guid in %s. Start Kodi with the add-on once first." % data_dir
+        )
+    return device_id
 
 
 def load_json(path, default=None):
@@ -81,8 +98,9 @@ def auth_header(device_id, token=None):
     return header
 
 
-def jellyfin_request(server_url, path, device_id, payload=None, token=None,
-                     insecure=False, method=None):
+def jellyfin_request(
+    server_url, path, device_id, payload=None, token=None, insecure=False, method=None
+):
     url = server_url.rstrip("/") + "/" + path.lstrip("/")
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
 
